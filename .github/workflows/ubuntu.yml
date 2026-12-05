@@ -5,45 +5,45 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
+# Uses only shell steps (no third-party actions), so it runs with the
+# repository's "local actions only" policy.
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Check out code
+        run: |
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
 
-      - name: Set up Rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          override: true
+      - name: Set up Rust (stable)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev libzstd-dev pkg-config
-
-      - name: Install hyperfine
-        run: cargo install hyperfine
-
-      - name: Set up Node.js for bats
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20" # Or any LTS version
-
-      - name: Install bats-core from source
-        run: |
-          git clone https://github.com/bats-core/bats-core.git
-          cd bats-core
-          sudo ./install.sh /usr/local
+          sudo apt-get install -y build-essential cmake pkg-config libsqlite3-dev \
+            libzstd-dev sqlite3 jq python3 xz-utils zstd hyperfine bats
+          bats --version
+          hyperfine --version
 
       - name: Build grepq
         run: cargo build --release
+
+      - name: Unit tests
+        run: cargo test
 
       - name: Run tests
         run: |
