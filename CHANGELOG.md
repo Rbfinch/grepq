@@ -1,59 +1,76 @@
 
 # Changelog
 
-Unreleased
+1.7.0 (feature release)
 
-* user-friendly error messages (with hints) replace panics for common mistakes, e.g. giving a
-  pattern instead of a patterns file, missing or swapped files, invalid patterns (reported with
-  their line number or regexName), malformed or schema-invalid JSON, invalid `headerRegex`,
-  `qualityEncoding` or `variantString`, and malformed or truncated FASTQ/gzip/zstd input
-* the FASTQ file's compression is checked against `--read-gzip`/`--read-zstd` before reading
+Behaviour changes (these may affect existing scripts)
+
+* `--bucket` no longer overwrites existing files unless the new `--overwrite` option is given, and
+  only creates a bucket file when a record matches its pattern (no empty files are left behind);
+  regexNames that map to the same file name now share one file
 * conflicting options are now rejected: `-I`/`-F`/`-R` together, `--read-gzip` with `--read-zstd`,
   `--write-gzip` with `--write-zstd`, `--fast` with `--best`, `--fast`/`--best` without a
   `--write-*` option, `--variants` with `--all`, and `--write-gzip`/`--write-zstd` with `tune` or
   `summarise`
-* a closed output pipe (e.g. `grepq ... | head`) now exits quietly with status 0
-* `--writeSQL` no longer fails when run twice within the same second (a numeric suffix is added to
-  the database name)
-* `--writeSQL` with `summarise` no longer re-reads the patterns file for every record, and bucket
-  and `--writeSQL` output no longer recompile each regex for every record
+* options that a command ignored are now rejected with a message: `--bucket` or `--writeSQL` with
+  `inverted`, `--writeSQL` with `tune`, and `--json-matches` without `-c` and `--names`
+* the FASTQ file's compression is checked against `--read-gzip`/`--read-zstd` before reading
 * blank lines in a plain text patterns file are now ignored (with a warning) instead of
   matching every record; an empty `regexString` in a JSON patterns file is now an error
-* leading and trailing whitespace is now trimmed (with a warning) from patterns in plain text and JSON
-  patterns files; previously such patterns could never match
-* reworded help note 5: `-I`, `-F` and `-R` are mutually exclusive, while `-c` may be combined
-  with them; help note 3 now describes the handling of blank lines
+* leading and trailing whitespace is now trimmed (with a warning) from patterns in plain text and
+  JSON patterns files; previously such patterns could never match
+* uppercase IUPAC codes are now also expanded inside the character classes of regex patterns (for
+  example `A[RY]T` is treated as `A[AGCT]T`, and `[^R]` as `[^AG]`)
 * `tune` and `summarise` output is now deterministic: patterns with equal counts are listed in
   pattern-file order, and variants with equal counts are ordered (and, with `--variants`,
   selected) alphabetically; previously ties were resolved arbitrarily and could differ between runs
 * tetranucleotides with equal frequencies in the TNF and CTNF fields of the SQLite database are now
   ordered (and, with `--num-tetranucleotides`, selected) alphabetically
-* new `--include-ties` option for the `tune` and `summarise` commands: also includes variants whose
-  count ties with the last variant selected by `--variants` (or the single most frequent variant
-  by default), so that no tied variant is omitted arbitrarily
-* new `-t`/`--threads` option to set the number of threads used to search the FASTQ file (default:
-  the number of logical CPUs); with `--threads 1`, matched records are written in input order
-* documented in README.md that record output order is not guaranteed to follow the input order
-* options that a command ignored are now rejected with a message: `--bucket` or `--writeSQL` with
-  `inverted`, `--writeSQL` with `tune`, and `--json-matches` without `-c` and `--names`
+
+New features
+
+* `--reverse-complement`: also searches for the reverse complement of each pattern, so that matches
+  on either strand are found; works with plain, IUPAC and character-class patterns (including
+  negated classes); each pattern is counted once per record, variants are reported in the
+  orientation of the pattern, and SQLite match details include the strand
+* `-` can be given as the FASTQ file to read standard input (with the same compression and format
+  checks as for files), e.g. `xz -dc reads.fastq.xz | grepq patterns.txt -`
+* `-t`/`--threads` sets the number of threads used to search the FASTQ file (default: the number
+  of logical CPUs); with `--threads 1`, matched records are written in input order
+* `--include-ties` (`tune` and `summarise`): also includes variants whose count ties with the last
+  variant selected by `--variants` (or the single most frequent variant by default), so that no
+  tied variant is omitted arbitrarily
+* `--overwrite`: allows `--bucket` to replace existing files
+
+Fixes and improvements
+
+* user-friendly error messages (with hints) replace panics for common mistakes, e.g. giving a
+  pattern instead of a patterns file, missing or swapped files, invalid patterns (reported with
+  their line number or regexName), malformed or schema-invalid JSON, invalid `headerRegex`,
+  `qualityEncoding` or `variantString`, and malformed or truncated FASTQ/gzip/zstd input
+* a closed output pipe (e.g. `grepq ... | head`) now exits quietly with status 0
+* `--writeSQL` no longer fails when run twice within the same second (a numeric suffix is added to
+  the database name)
+* `--writeSQL` with `summarise` no longer re-reads the patterns file for every record, and bucket
+  and `--writeSQL` output no longer recompile each regex for every record
+
+Documentation and tests
+
 * documentation reviewed for correctness and consistency across `--help`, help.md, README.md and
   cookbook.md: corrected example file names, the description of `tune`/`summarise` output without
-  `-c`, the `-n`, `-N`, `--fast`/`--best` and `--writeSQL` descriptions, a broken code block and the
-  BibTeX citation in README.md; cookbook.md now lists all `--help` examples; examples/cookbook.sh
-  no longer stops when run a second time; examples/matches.json regenerated
-* new `--reverse-complement` option: also searches for the reverse complement of each pattern, so
-  that matches on either strand are found; each pattern is counted once per record, variants are
-  reported in the orientation of the pattern, and SQLite match details include the strand
-* `-` can be given as the FASTQ file to read standard input (with the same compression and format
-  checks as for files)
-* `--bucket` no longer overwrites existing files unless the new `--overwrite` option is given, and
-  only creates a bucket file when a record matches its pattern (no empty files are left behind);
-  regexNames that map to the same file name now share one file
-* uppercase IUPAC codes are now also expanded inside the character classes of regex patterns (for
-  example `A[RY]T` is treated as `A[AGCT]T`, and `[^R]` as `[^AG]`); `--reverse-complement` also
-  supports negated classes
-* added a Limitations section to the help text, help.md and README.md
-* added `test/errors.bats`, covering error handling with bogus inputs and deterministic output
+  `-c`, the `-n`, `-N`, `--fast`/`--best` and `--writeSQL` descriptions, help notes 3, 5 and 7, a
+  broken code block and the BibTeX citation in README.md; cookbook.md now lists all `--help`
+  examples; examples/cookbook.sh can be run repeatedly; examples/matches.json regenerated
+* added a Limitations section to the help text, help.md and README.md, and documented that record
+  output order is not guaranteed to follow the input order (unless `--threads 1` is used)
+* added `test/errors.bats`, covering error handling with bogus inputs, deterministic output,
+  threads, standard input, bucket files and reverse complements; the bats suites no longer delete
+  the tracked examples/matches.json, and no longer require the (gitignored) large example file
+
+Dependencies
+
+* updated dependencies (regex 1.13.2, clap 4.6.10, flate2 1.1.11, jsonschema 0.64.1, zstd 0.14.5,
+  rusqlite 0.43.0)
 
 1.6.7 (maintenance release)
 

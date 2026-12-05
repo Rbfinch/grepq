@@ -13,11 +13,11 @@
   "identifier": "https://zenodo.org/records/14649271",
   "codeRepository": "https://github.com/Rbfinch/grepq",
   "datePublished": "2025-01-17",
-  "dateModified": "2025-01-17",
+  "dateModified": "2026-12-05",
   "dateCreated": "2025-01-17",
   "description": "Quickly filter FASTQ files",
   "keywords": "bioinformatics, FASTQ, REGEX, JSON, CLI",
   "license": "MIT",
   "title": "grepq",
-  "version": "v1.4.1"
+  "version": "v1.7.0"
 }
