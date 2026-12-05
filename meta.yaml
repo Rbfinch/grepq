@@ -1,4 +1,4 @@
-{% set version = "v1.4.1" %}
+{% set version = "v1.7.1" %}
 {% set name = "grepq" %}
 
 package:
@@ -7,7 +7,7 @@ package:
 
 source:
   url: https://github.com/Rbfinch/{{ name }}/archive/refs/tags/{{ name }}-{{ version }}.tar.gz
-  sha256: 6eb4be2403330acf185ac0249b27f384343b3184a34fc3c41af6357f61d18353
+  sha256: d7f8357809fed931423c691c35f3ae5c225e864b21d8a0183c34fadfb22d6766
 
 build:
   number: 0
