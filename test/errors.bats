@@ -12,6 +12,9 @@ setup() {
     GREPQ="${APP:-${REPO_ROOT}/target/release/grepq}"
     case "$GREPQ" in
     /*) ;;
+    # A relative path (e.g. ../target/release/grepq from run_tests.sh) is relative
+    # to the examples directory, as in test.bats.
+    */*) GREPQ="$(cd "${EXAMPLES_DIR}" && cd "$(dirname "$GREPQ")" && pwd)/$(basename "$GREPQ")" ;;
     *) GREPQ="$(command -v "$GREPQ")" ;;
     esac
 
