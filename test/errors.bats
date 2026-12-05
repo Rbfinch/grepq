@@ -33,6 +33,14 @@ teardown() {
     chmod -R u+w "${BATS_TEST_TMPDIR}" 2>/dev/null || true
 }
 
+# Permissions are not enforced for root (e.g. in a container), so tests that rely
+# on a read-only directory are skipped there.
+skip_if_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        skip "file permissions are not enforced for root"
+    fi
+}
+
 # Run grepq, capturing stdout and stderr together in $output.
 grepq_run() {
     run "$GREPQ" "$@"
@@ -353,6 +361,7 @@ expect_error() {
 # --- Output -------------------------------------------------------------------
 
 @test "errors-39: bucket files in a read-only directory" {
+    skip_if_root
     mkdir ro
     chmod 555 ro
     cd ro
@@ -361,6 +370,7 @@ expect_error() {
 }
 
 @test "errors-40: SQLite database in a read-only directory" {
+    skip_if_root
     mkdir ro
     chmod 555 ro
     cd ro
@@ -369,6 +379,7 @@ expect_error() {
 }
 
 @test "errors-41: matches.json in a read-only directory" {
+    skip_if_root
     mkdir ro
     chmod 555 ro
     cd ro
