@@ -19,5 +19,5 @@
   "keywords": "bioinformatics, FASTQ, REGEX, JSON, CLI",
   "license": "MIT",
   "title": "grepq",
-  "version": "v1.7.0"
+  "version": "v1.7.1"
 }

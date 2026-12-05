@@ -1,11 +1,10 @@
 [package]
 name = "grepq"
-version = "1.7.0"
+version = "1.7.1"
 edition = "2021"
 authors = ["Nicholas D. Crosbie"]
 license = "MIT"
 description = "quickly filter fastq files"
-homepage = "https://github.com/Rbfinch/grepq"
 documentation = "https://github.com/Rbfinch/grepq"
 repository = "https://github.com/Rbfinch/grepq"
 readme = "README.md"
@@ -32,7 +31,6 @@ clap-markdown = "0.1.5"
 phf = "0.14.0"
 
 [build-dependencies]
-phf = "0.14.0"
 phf_codegen = "0.14.0"
 
 [dev-dependencies]

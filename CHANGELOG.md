@@ -1,6 +1,13 @@
 
 # Changelog
 
+1.7.1 (maintenance release)
+
+* removed the unused `phf` build-dependency and the redundant `homepage` field from Cargo.toml, so
+  builds are free of warnings
+* added `test/docker-linux-test.sh`, which builds grepq and runs all test suites on Debian in
+  Docker (as an unprivileged user, so that file permissions are enforced)
+
 1.7.0 (feature release)
 
 Behaviour changes (these may affect existing scripts)
