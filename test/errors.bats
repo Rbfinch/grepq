@@ -381,8 +381,10 @@ expect_error() {
 }
 
 @test "errors-43: a closed output pipe exits quietly" {
+    # The inverted output of small.fastq (about 0.7 MB) is larger than a pipe buffer,
+    # so grepq is still writing when head closes the pipe.
     for args in "" "-R" "-F" "--write-gzip" "--write-zstd"; do
-        run bash -c "'$GREPQ' $args --read-gzip '${EXAMPLES_DIR}/16S-no-iupac.txt' '${EXAMPLES_DIR}/SRX26365298.fastq.gz' 2>stderr.txt | head -c 10 >/dev/null; exit \${PIPESTATUS[0]}"
+        run bash -c "'$GREPQ' $args '${EXAMPLES_DIR}/16S-no-iupac.txt' '${EXAMPLES_DIR}/small.fastq' inverted 2>stderr.txt | head -c 10 >/dev/null; exit \${PIPESTATUS[0]}"
         [ "$status" -eq 0 ]
         [ ! -s stderr.txt ]
     done
@@ -473,10 +475,20 @@ END_PYTHON
     done
 }
 
+# Fail if record IDs (numbered in file order, e.g. @SRX22685872.17) are out of order.
+assert_input_order() {
+    awk 'NR % 4 == 1 { split($1, a, "."); if (NR > 1 && a[2] + 0 < prev) { print "out of order: " $1; bad = 1 } prev = a[2] + 0 } END { exit bad }'
+}
+
 @test "threads-3: with one thread, matched records are written in input order" {
-    # Record IDs in SRX26365298 are numbered in file order.
-    "$GREPQ" -R -t 1 --read-gzip "${EXAMPLES_DIR}/16S-no-iupac.txt" "${EXAMPLES_DIR}/SRX26365298.fastq.gz" |
-        awk 'NR % 4 == 1 { split($1, a, "."); if (NR > 1 && a[2] + 0 < prev) { print "out of order: " $1; bad = 1 } prev = a[2] + 0 } END { exit bad }'
+    "$GREPQ" -R -t 1 "${EXAMPLES_DIR}/16S-no-iupac.txt" "${EXAMPLES_DIR}/small.fastq" inverted | assert_input_order
+}
+
+@test "threads-4: with one thread, input order is kept for a large file" {
+    # SRX26365298.fastq.gz is not in the repository (it is gitignored), so this
+    # test only runs where the file has been added to the examples directory.
+    [ -f "${EXAMPLES_DIR}/SRX26365298.fastq.gz" ] || skip "SRX26365298.fastq.gz not present"
+    "$GREPQ" -R -t 1 --read-gzip "${EXAMPLES_DIR}/16S-no-iupac.txt" "${EXAMPLES_DIR}/SRX26365298.fastq.gz" | assert_input_order
 }
 
 # --- Bucket files ---------------------------------------------------------------

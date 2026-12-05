@@ -14,18 +14,18 @@ keywords = ["bioinformatics", "FASTQ", "REGEX", "JSON", "cli"]
 
 [dependencies]
 seq_io = "0.3.4"
-regex = "1.13.1"
+regex = "1.13.2"
 mimalloc = "0.1.52"
-clap = { version = "4.6.7", features = ["derive", "cargo"] }
+clap = { version = "4.6.10", features = ["derive", "cargo"] }
 num_cpus = "1.17.0"
-flate2 = { version = "1.1.10", features = [
+flate2 = { version = "1.1.11", features = [
     "zlib-ng",
 ], default-features = false }
-jsonschema = "0.59.0"
+jsonschema = "0.64.1"
 serde_json = "1.0.154"
 colored = "3.1.1"
-zstd = "0.14.3"
-rusqlite = "0.40.2"
+zstd = "0.14.5"
+rusqlite = "0.43.0"
 chrono = "0.4.45"
 serde = "1.0.229"
 clap-markdown = "0.1.5"
