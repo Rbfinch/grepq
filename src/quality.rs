@@ -157,8 +157,13 @@ pub fn tetranucleotide_frequencies(sequence: &[u8], limit: Option<usize>) -> (St
         })
         .collect();
 
-    // Sort tetranucleotides by descending percentage.
-    frequencies.sort_by(|a, b| b.percentage.partial_cmp(&a.percentage).unwrap());
+    // Sort tetranucleotides by descending percentage; ties are broken alphabetically
+    // so that the output (and any truncation) is deterministic.
+    frequencies.sort_by(|a, b| {
+        b.percentage
+            .total_cmp(&a.percentage)
+            .then_with(|| a.tetra.cmp(&b.tetra))
+    });
 
     // If a limit is provided, truncate the frequency list.
     if let Some(limit) = limit {
@@ -236,7 +241,12 @@ pub fn canonical_tetranucleotide_frequencies(
         .collect();
 
     // Sort canonical tetranucleotides by descending percentage.
-    frequencies.sort_by(|a, b| b.percentage.partial_cmp(&a.percentage).unwrap());
+    // Ties are broken alphabetically so that the output (and any truncation) is deterministic.
+    frequencies.sort_by(|a, b| {
+        b.percentage
+            .total_cmp(&a.percentage)
+            .then_with(|| a.tetra.cmp(&b.tetra))
+    });
 
     // If a limit is provided, truncate the frequency list.
     if let Some(limit) = limit {

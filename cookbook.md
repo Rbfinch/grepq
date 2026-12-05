@@ -28,6 +28,10 @@
 
 <br>
 
+<br>
+
+<br>
+
 *Print only the matching sequences*
 
 **grepq regex.txt file.fastq**
@@ -37,6 +41,12 @@
 *Print the matching sequences with the record ID*
 
 **grepq -I regex.txt file.fastq**
+
+<br>
+
+*Print the matching sequences in FASTA format*
+
+**grepq -F regex.txt file.fastq**
 
 <br>
 
@@ -58,29 +68,25 @@
 
 <br>
 
-*Read and save the output in gzip compressed format, with fast
-compression*
+*Read and save the output in gzip compressed format, with fast compression*
 
 **grepq --read-gzip --write-gzip --fast regex.txt file.fastq.gz > output.fastq.gz**
 
 <br>
 
-*Read and save the output in gzip compressed format, with best
-compression*
+*Read and save the output in gzip compressed format, with best compression*
 
 **grepq --read-gzip --write-gzip --best regex.txt file.fastq.gz > output.fastq.gz**
 
 <br>
 
-*Read and save the output in zstd compressed format, with best
-compression*
+*Read and save the output in zstd compressed format, with best compression*
 
 **grepq --read-zstd --write-zstd --best regex.txt file.fastq.zst > output.fastq.zst**
 
 <br>
 
-*Read and save the output in zstd compressed format, with fast
-compression*
+*Read and save the output in zstd compressed format, with fast compression*
 
 **grepq --read-zstd --write-zstd --fast regex.txt file.fastq.zst > output.fastq.zst**
 
@@ -92,63 +98,73 @@ compression*
 
 <br>
 
-*For each matched pattern in a search of no more than 100000 matches,
-print the pattern and the number of matches*
+*Count the matching FASTQ records, searching both strands of each read (the reverse complement of each pattern is also searched for)*
+
+**grepq -c --reverse-complement regex.txt file.fastq**
+
+<br>
+
+*Read the FASTQ records from standard input, for example to search a FASTQ file compressed in a format other than gzip or zstd*
+
+**xz -dc file.fastq.xz | grepq -c regex.txt -**
+
+<br>
+
+*Print the matching records in FASTQ format, in the same order as in the FASTQ file, using a single thread (by default, grepq uses one thread per logical CPU)*
+
+**grepq -R --threads 1 regex.txt file.fastq**
+
+<br>
+
+*For each matched pattern in a search of no more than 100000 matches, print the pattern and the number of matches*
 
 **grepq regex.txt file.fastq tune -n 100000 -c**
 
 <br>
 
-*For each matched pattern in a search of no more than 100000 matches of
-a gzip-compressed FASTQ file, print the pattern and the number of matches*
+*For each matched pattern in a search of no more than 100000 matches of a gzip-compressed FASTQ file, print the pattern and the number of matches*
 
 **grepq --read-gzip regex.txt file.fastq.gz tune -n 100000 -c**
 
 <br>
 
-*For each matched pattern in a search of no more than 100000 matches of
-a gzip-compressed FASTQ file, print the pattern and the number of matches to a
-JSON file called matches.json*
+*For each matched pattern in a search of no more than 100000 matches of a gzip-compressed FASTQ file, print the pattern and the number of matches to a JSON file called matches.json*
 
 **grepq --read-gzip regex.json file.fastq.gz tune -n 100000 -c --names --json-matches**
 
 <br>
 
-*As above, but uses the summarise command to ensure that all FASTQ records are
-processed*
+*As above, but uses the summarise command to ensure that all FASTQ records are processed*
 
 **grepq --read-gzip regex.json file.fastq.gz summarise -c --names --json-matches**
 
 <br>
 
-*For each matched pattern in a search of no more than 100000 matches of a
-gzip-compressed FASTQ file, print the pattern and the number of matches
-to a JSON file called matches.json, and include the top three most frequent
-variants of each pattern, and their respective counts*
+*For each matched pattern in a search of no more than 100000 matches of a gzip-compressed FASTQ file, print the pattern and the number of matches to a JSON file called matches.json, and include the top three most frequent variants of each pattern, and their respective counts*
 
 **grepq --read-gzip regex.json file.fastq.gz tune -n 100000 -c --names --json-matches --variants 3**
 
 <br>
 
-*As above, but uses the summarise command to ensure that all FASTQ records are
-processed*
+*As above, but uses the summarise command to ensure that all FASTQ records are processed*
 
 **grepq --read-gzip regex.json file.fastq.gz summarise -c --names --json-matches --variants 3**
 
 <br>
 
-*For each matched pattern in a search of no more than 100000 matches of a
-gzip-compressed FASTQ file, print the pattern and the number of matches to a JSON
-file called matches.json, and include all variants of each pattern, and their
-respective counts. Note that the `--variants` argument is not given when `--all`
-is specified."*
+*As above, but also include any further variants whose count ties with that of the third most frequent variant, so that no variant is omitted arbitrarily*
+
+**grepq --read-gzip regex.json file.fastq.gz summarise -c --names --json-matches --variants 3 --include-ties**
+
+<br>
+
+*For each matched pattern in a search of no more than 100000 matches of a gzip-compressed FASTQ file, print the pattern and the number of matches to a JSON file called matches.json, and include all variants of each pattern, and their respective counts. Note that the `--variants` argument is not given when `--all` is specified*
 
 **grepq --read-gzip regex.json file.fastq.gz tune -n 100000 -c --names --json-matches --all**
 
 <br>
 
-*As above, but uses the summarise command to ensure that all FASTQ records are
-processed*
+*As above, but uses the summarise command to ensure that all FASTQ records are processed*
 
 **grepq --read-gzip regex.json file.fastq.gz summarise -c --names --json-matches --all**
 
@@ -160,44 +176,36 @@ processed*
 
 <br>
 
-*Print the records where none of the regex patterns are found, with
-the record ID*
+*Print the records where none of the regex patterns are found, with the record ID*
 
 **grepq -I regex.txt file.fastq inverted**
 
 <br>
 
-*Print the records where none of the regex patterns are found, in
-FASTQ format*
+*Print the records where none of the regex patterns are found, in FASTQ format*
 
 **grepq -R regex.txt file.fastq inverted**
 
 <br>
 
-*Count the number of records where none of the regex patterns are
-found*
+*Count the number of records where none of the regex patterns are found*
 
 **grepq -c regex.txt file.fastq inverted**
 
 <br>
 
-*Count the total number of records in the FASTQ file using an empty
-pattern file*
+*Count the total number of records in the FASTQ file using an empty pattern file*
 
 **grepq -c empty.txt file.fastq inverted**
 
 <br>
 
-*For a gzip-compressed FASTQ file, bucket matched sequences into separate files
-named after each regexName, with the output in FASTQ format*
+*For a gzip-compressed FASTQ file, bucket matched sequences into separate files named after each regexName, with the output in FASTQ format*
 
 **grepq -R --bucket --read-gzip regex.json file.fastq.gz**
 
 <br>
 
-*For a gzip-compressed FASTQ file, bucket matched sequences into separate files
-named after each regexName, with the output in FASTQ format, and write a SQLite
-database file, limiting the number of tetranucleotides in the TNF and CTNF fields
-to two*
+*For a gzip-compressed FASTQ file, bucket matched sequences into separate files named after each regexName, with the output in FASTQ format, and write a SQLite database file, limiting the number of tetranucleotides in the TNF and CTNF fields to two, and replacing any bucket files from a previous run*
 
-**grepq -R --read-gzip --writeSQL -N 2 --bucket regex.json file.fastq.gz**
+**grepq -R --read-gzip --writeSQL -N 2 --bucket --overwrite regex.json file.fastq.gz**

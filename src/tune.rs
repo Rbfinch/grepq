@@ -21,26 +21,32 @@
 // SOFTWARE.
 
 use crate::arg::Cli;
-use crate::initialise::{create_reader, parse_patterns_file};
+use crate::error::{GrepqError, GrepqResult};
+use crate::initialise::{
+    compile_header_regex, create_reader, fastq_error, parse_patterns_file, SearchPatterns,
+};
 use crate::quality;
 //use log::info;
-use regex::bytes::Regex;
 use seq_io::fastq::Record;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self};
+use std::io::{self, Write};
 
 // Main function to run the tune command
-pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Result<()> {
+pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> GrepqResult<()> {
     let patterns_path = &cli.patterns;
 
     // Parse the patterns file
     let (regex_set, header_regex, minimum_sequence_length, minimum_quality, quality_encoding, _, _) =
-        parse_patterns_file(patterns_path).map_err(io::Error::other)?;
+        parse_patterns_file(patterns_path)?;
 
-    let header_regex = header_regex.map(|re| Regex::new(&re).unwrap());
-    let mut reader = create_reader(cli);
+    let header_regex = compile_header_regex(header_regex)?;
+
+    // With --reverse-complement, each pattern is also searched for on the reverse strand.
+    let patterns = SearchPatterns::new(&regex_set, cli.reverse_complement, &cli.patterns)?;
+    let mut out = io::stdout().lock();
+    let mut reader = create_reader(cli)?;
 
     let mut match_counts: HashMap<String, usize> = HashMap::new();
     let mut match_strings: HashMap<String, HashMap<String, usize>> = HashMap::new();
@@ -51,12 +57,7 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
     while let Some(result) = reader.next() {
         let record = match result {
             Ok(record) => record,
-            Err(e) => {
-                return Err(io::Error::other(format!(
-                    "grepq only supports the fastq format. Check your input file.: {}",
-                    e
-                )));
-            }
+            Err(e) => return Err(fastq_error(cli, e)),
         };
 
         // Check sequence length, header, and quality
@@ -78,20 +79,18 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
 
         // If all checks pass, match the sequence against the regex set
         if seq_len_check && header_check && qual_check {
-            for mat in regex_set.matches(record.seq()).into_iter() {
-                let matched_pattern = regex_set.patterns()[mat].to_string();
-                let converted_pattern = crate::initialise::convert_iupac_to_regex(&matched_pattern);
+            // Each pattern is counted once per record, whichever strand it matched.
+            for mat in patterns.matched_patterns(record.seq()) {
+                // Patterns are already IUPAC-converted.
+                let converted_pattern = patterns.forward[mat].clone();
                 *match_counts.entry(converted_pattern.clone()).or_insert(0) += 1;
                 let entry = match_strings.entry(converted_pattern.clone()).or_default();
-                let matched_substring = Regex::new(&regex_set.patterns()[mat])
-                    .unwrap()
-                    .find_iter(record.seq())
-                    .next()
-                    .unwrap();
-                let matched_substring =
-                    &record.seq()[matched_substring.start()..matched_substring.end()];
+                // The variant is reported in the orientation of the pattern.
+                let Some((_, _, variant, _)) = patterns.first_match(mat, record.seq()) else {
+                    continue;
+                };
                 *entry
-                    .entry(String::from_utf8_lossy(matched_substring).to_string())
+                    .entry(String::from_utf8_lossy(&variant).to_string())
                     .or_insert(0) += 1;
                 total_matches += 1;
                 //  info!("Total matches: {}", total_matches);
@@ -107,26 +106,44 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
         }
     }
 
+    // Sort by descending count; ties keep the order of the patterns file so that
+    // the output is deterministic.
+    let mut pattern_order: HashMap<&str, usize> = HashMap::new();
+    for (i, pattern) in patterns.forward.iter().enumerate() {
+        pattern_order.entry(pattern.as_str()).or_insert(i);
+    }
     let mut match_counts: Vec<_> = match_counts.into_iter().collect();
-    match_counts.sort_by(|a, b| b.1.cmp(&a.1));
+    match_counts.sort_by(|a, b| {
+        b.1.cmp(&a.1).then_with(|| {
+            pattern_order
+                .get(a.0.as_str())
+                .cmp(&pattern_order.get(b.0.as_str()))
+        })
+    });
 
     // Handle JSON patterns file
     if patterns_path.ends_with(".json") {
-        let json: serde_json::Value = serde_json::from_reader(std::fs::File::open(patterns_path)?)?;
+        let json: serde_json::Value = serde_json::from_reader(io::BufReader::new(
+            File::open(patterns_path)
+                .map_err(|e| GrepqError::io(format!("could not open '{}'", patterns_path), e))?,
+        ))
+        .map_err(|e| GrepqError::new(format!("could not parse '{}': {}", patterns_path, e)))?;
         let regex_set_name = json["regexSet"]["regexSetName"]
             .as_str()
             .unwrap_or("Unknown");
 
         if matches!(cli.command.as_ref(), Some(crate::arg::Commands::Tune(t)) if t.include_names) {
-            println!("Regex Set Name: {}", regex_set_name);
+            writeln!(out, "Regex Set Name: {}", regex_set_name).map_err(GrepqError::write)?;
         }
 
-        let regex_array = json["regexSet"]["regex"].as_array().unwrap();
+        let regex_array = json["regexSet"]["regex"]
+            .as_array()
+            .ok_or("JSON patterns file: \"regexSet.regex\" must be an array")?;
         let mut regex_matches = vec![];
 
         for regex in regex_array {
-            let regex_string = regex["regexString"].as_str().unwrap();
-            let converted_regex_string = crate::initialise::convert_iupac_to_regex(regex_string);
+            let regex_string = regex["regexString"].as_str().unwrap_or_default().trim();
+            let converted_regex_string = crate::initialise::convert_iupac_to_regex(regex_string)?;
             let regex_name = regex["regexName"].as_str().unwrap_or("Unknown");
             let count = match_counts
                 .iter()
@@ -138,28 +155,21 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
                 .get(&converted_regex_string)
                 .map(|matches| {
                     let mut matches_vec: Vec<_> = matches.iter().collect();
-                    matches_vec.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+                    // Most frequent first; ties are broken alphabetically so that
+                    // the variants reported (and their order) are deterministic.
+                    matches_vec.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
                     matches_vec
                 })
                 .unwrap_or_default();
 
-            let top_n = cli
-                .command
-                .as_ref()
-                .and_then(|cmd| {
-                    if let crate::arg::Commands::Tune(tune) = cmd {
-                        if tune.all_variants {
-                            Some(usize::MAX) // Include all variants
-                        } else {
-                            tune.variants
-                        }
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(1); // Default to 1 variant
-
-            most_frequent_matches.truncate(top_n);
+            // Determine how many variant matches to include (default 1), and
+            // whether variants tied at the cut-off are also included.
+            let (top_n, include_ties) = match cli.command.as_ref() {
+                Some(crate::arg::Commands::Tune(opts)) if opts.all_variants => (usize::MAX, false),
+                Some(crate::arg::Commands::Tune(opts)) => (opts.variants.unwrap_or(1), opts.include_ties),
+                _ => (1, false),
+            };
+            crate::output::truncate_with_ties(&mut most_frequent_matches, top_n, include_ties, |m| *m.1);
 
             let variants_array = regex["variants"]
                 .as_array()
@@ -189,15 +199,15 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
             if matches!(cli.command.as_ref(), Some(crate::arg::Commands::Tune(t)) if t.include_names)
             {
                 if include_count {
-                    println!("{} ({}): {}", regex_name, regex_string, count);
+                    writeln!(out, "{} ({}): {}", regex_name, regex_string, count).map_err(GrepqError::write)?;
                 } else {
-                    println!("{} ({})", regex_name, regex_string);
+                    writeln!(out, "{} ({})", regex_name, regex_string).map_err(GrepqError::write)?;
                 }
             } else if *count > 0 {
                 if include_count {
-                    println!("{}: {}", regex_string, count);
+                    writeln!(out, "{}: {}", regex_string, count).map_err(GrepqError::write)?;
                 } else {
-                    println!("{}", regex_string);
+                    writeln!(out, "{}", regex_string).map_err(GrepqError::write)?;
                 }
             }
         }
@@ -210,21 +220,24 @@ pub fn run_tune(cli: &Cli, num_matches: usize, include_count: bool) -> io::Resul
                         "regex": regex_matches
                     }
                 });
-                let file = File::create("matches.json")?;
-                serde_json::to_writer(file, &json_output)?;
+                let file = File::create("matches.json")
+                    .map_err(|e| GrepqError::io("could not create matches.json", e))?;
+                serde_json::to_writer(io::BufWriter::new(file), &json_output)
+                    .map_err(|e| GrepqError::new(format!("could not write matches.json: {}", e)))?;
             }
         }
     } else {
         for (pattern, count) in &match_counts {
             if count > &0 {
                 if include_count {
-                    println!("{}: {}", pattern, count);
+                    writeln!(out, "{}: {}", pattern, count).map_err(GrepqError::write)?;
                 } else {
-                    println!("{}", pattern);
+                    writeln!(out, "{}", pattern).map_err(GrepqError::write)?;
                 }
             }
         }
     }
 
+    out.flush().map_err(GrepqError::write)?;
     Ok(())
 }

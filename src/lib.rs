@@ -21,6 +21,7 @@
 // SOFTWARE.
 
 pub mod arg;
+pub mod error;
 pub mod initialise;
 pub mod inverted;
 pub mod output;

@@ -23,7 +23,8 @@
 use rusqlite::{Connection, Result as SqlResult};
 use seq_io::fastq::{Record, RefRecord};
 use std::fs::read_to_string;
-use std::io::Write;
+use std::io::{self, Write};
+use crate::error::{GrepqError, GrepqResult};
 
 // Write record with ID
 // Function: write_record_with_id
@@ -39,16 +40,17 @@ pub fn write_record_with_id<W: Write>(
     record: &RefRecord,
     head_buffer: &mut Vec<u8>,
     seq_buffer: &mut Vec<u8>,
-) {
+) -> io::Result<()> {
     head_buffer.clear(); // Ensure header buffer is empty.
     seq_buffer.clear(); // Ensure sequence buffer is empty.
     head_buffer.extend_from_slice(record.head()); // Cache header from record.
     seq_buffer.extend_from_slice(record.seq()); // Cache sequence from record.
-    writer.write_all(b"@").unwrap(); // FASTQ header prefix.
-    writer.write_all(head_buffer).unwrap(); // Write header.
-    writer.write_all(b"\n").unwrap(); // Newline separator.
-    writer.write_all(seq_buffer).unwrap(); // Write sequence.
-    writer.write_all(b"\n").unwrap(); // Newline after sequence.
+    writer.write_all(b"@")?; // FASTQ header prefix.
+    writer.write_all(head_buffer)?; // Write header.
+    writer.write_all(b"\n")?; // Newline separator.
+    writer.write_all(seq_buffer)?; // Write sequence.
+    writer.write_all(b"\n")?; // Newline after sequence.
+    Ok(())
 }
 
 // Write full record
@@ -67,22 +69,23 @@ pub fn write_full_record<W: Write>(
     head_buffer: &mut Vec<u8>,
     seq_buffer: &mut Vec<u8>,
     qual_buffer: &mut Vec<u8>,
-) {
+) -> io::Result<()> {
     head_buffer.clear(); // Clear header buffer.
     seq_buffer.clear(); // Clear sequence buffer.
     qual_buffer.clear(); // Clear quality buffer.
     head_buffer.extend_from_slice(record.head()); // Cache header.
     seq_buffer.extend_from_slice(record.seq()); // Cache sequence.
     qual_buffer.extend_from_slice(record.qual()); // Cache quality scores.
-    writer.write_all(b"@").unwrap(); // Begin FASTQ record with '@'.
-    writer.write_all(head_buffer).unwrap(); // Write header.
-    writer.write_all(b"\n").unwrap(); // Newline.
-    writer.write_all(seq_buffer).unwrap(); // Write sequence.
-    writer.write_all(b"\n").unwrap(); // Newline.
-    writer.write_all(b"+").unwrap(); // Separator line for quality.
-    writer.write_all(b"\n").unwrap(); // Newline.
-    writer.write_all(qual_buffer).unwrap(); // Write quality scores.
-    writer.write_all(b"\n").unwrap(); // Newline.
+    writer.write_all(b"@")?; // Begin FASTQ record with '@'.
+    writer.write_all(head_buffer)?; // Write header.
+    writer.write_all(b"\n")?; // Newline.
+    writer.write_all(seq_buffer)?; // Write sequence.
+    writer.write_all(b"\n")?; // Newline.
+    writer.write_all(b"+")?; // Separator line for quality.
+    writer.write_all(b"\n")?; // Newline.
+    writer.write_all(qual_buffer)?; // Write quality scores.
+    writer.write_all(b"\n")?; // Newline.
+    Ok(())
 }
 
 // Write record in FASTA format
@@ -99,25 +102,60 @@ pub fn write_record_with_fasta<W: Write>(
     record: &RefRecord,
     head_buffer: &mut Vec<u8>,
     seq_buffer: &mut Vec<u8>,
-) {
+) -> io::Result<()> {
     head_buffer.clear(); // Clear header buffer.
     seq_buffer.clear(); // Clear sequence buffer.
     head_buffer.extend_from_slice(record.head()); // Cache header.
     seq_buffer.extend_from_slice(record.seq()); // Cache sequence.
-    writer.write_all(b">").unwrap(); // FASTA header prefix.
-    writer.write_all(head_buffer).unwrap(); // Write header.
-    writer.write_all(b"\n").unwrap(); // Newline.
-    writer.write_all(seq_buffer).unwrap(); // Write sequence.
-    writer.write_all(b"\n").unwrap(); // Newline.
+    writer.write_all(b">")?; // FASTA header prefix.
+    writer.write_all(head_buffer)?; // Write header.
+    writer.write_all(b"\n")?; // Newline.
+    writer.write_all(seq_buffer)?; // Write sequence.
+    writer.write_all(b"\n")?; // Newline.
+    Ok(())
 }
 
-// Function: create_sqlite_db
-// Description: Creates a SQLite database file for storing FASTQ records without quality metrics.
-// Returns: A rusqlite::Connection wrapped in a Result on success.
-pub fn create_sqlite_db() -> SqlResult<Connection> {
+// Function: default_db_name
+// Returns the timestamped SQLite database file name used for --writeSQL output.
+// If a database with that name already exists (e.g. two runs within the same
+// second), a numeric suffix is added so that an existing database is never reused.
+pub fn default_db_name() -> String {
     let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-    let db_name = format!("fastq_{}.db", timestamp);
-    let conn = Connection::open(&db_name)?;
+    let base = format!("fastq_{}", timestamp);
+    let mut name = format!("{}.db", base);
+    let mut n = 2;
+    while std::path::Path::new(&name).exists() {
+        name = format!("{}_{}.db", base, n);
+        n += 1;
+    }
+    name
+}
+
+// Function: open_output_db
+// Creates the --writeSQL database (with or without the average_quality column)
+// and records the query, returning user-friendly errors that name the database.
+pub fn open_output_db(
+    with_quality: bool,
+    patterns_file: &str,
+    queried_file: &str,
+) -> GrepqResult<Connection> {
+    let db_name = default_db_name();
+    let conn = if with_quality {
+        create_sqlite_db_with_quality_named(&db_name)
+    } else {
+        create_sqlite_db_named(&db_name)
+    }
+    .map_err(|e| GrepqError::sql(format!("could not create SQLite database '{}'", db_name), e))?;
+    write_regex_to_db(&conn, patterns_file, queried_file).map_err(|e| {
+        GrepqError::sql(format!("could not write query to SQLite database '{}'", db_name), e)
+    })?;
+    Ok(conn)
+}
+
+// Function: create_sqlite_db_named
+// Description: Creates a SQLite database file for storing FASTQ records without quality metrics.
+fn create_sqlite_db_named(db_name: &str) -> SqlResult<Connection> {
+    let conn = Connection::open(db_name)?;
 
     // Create fastq_data table with essential record fields.
     conn.execute(
@@ -149,13 +187,10 @@ pub fn create_sqlite_db() -> SqlResult<Connection> {
     Ok(conn)
 }
 
-// Function: create_sqlite_db_with_quality
+// Function: create_sqlite_db_with_quality_named
 // Description: Creates a SQLite database file for storing FASTQ records including quality metrics and variants.
-// Returns: A rusqlite::Connection wrapped in a Result on success.
-pub fn create_sqlite_db_with_quality() -> SqlResult<Connection> {
-    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-    let db_name = format!("fastq_{}.db", timestamp);
-    let conn = Connection::open(&db_name)?;
+fn create_sqlite_db_with_quality_named(db_name: &str) -> SqlResult<Connection> {
+    let conn = Connection::open(db_name)?;
 
     // Create fastq_data table with extra fields for quality and variant information.
     conn.execute(
@@ -230,4 +265,22 @@ pub fn write_regex_to_db(
         }
     }
     Ok(())
+}
+
+// Function: truncate_with_ties
+// Keeps the first `n` items of a list sorted by descending count. When
+// `include_ties` is true, items whose count equals that of the n-th item are
+// also kept, so that no item is dropped arbitrarily from a tie at the cut-off.
+pub fn truncate_with_ties<T>(items: &mut Vec<T>, n: usize, include_ties: bool, count: impl Fn(&T) -> usize) {
+    if n >= items.len() {
+        return;
+    }
+    let mut keep = n;
+    if include_ties && n > 0 {
+        let cutoff = count(&items[n - 1]);
+        while keep < items.len() && count(&items[keep]) == cutoff {
+            keep += 1;
+        }
+    }
+    items.truncate(keep);
 }

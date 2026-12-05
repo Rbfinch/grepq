@@ -13,6 +13,7 @@ _Quickly filter FASTQ files_
 - [Features and performance in detail](#features-and-performance-in-detail)
 - [Usage](#usage)
   - [Preparing pattern files](#preparing-pattern-files)
+- [Limitations](#limitations)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Examples and tests](#examples-and-tests)
@@ -27,16 +28,17 @@ _Quickly filter FASTQ files_
 >[!NOTE]
 This README contains documentation for the latest version of `grepq`. If you are working through this documentation and the examples, please ensure that you are using the latest version. You can check the version by running `grepq -V`. For installation instructions, see the [Installation](#installation) section.
 
-- very fast and scales to large FASTQ files
+- very fast, multi-threaded (set the number of threads with `--threads`), and scales to large FASTQ files
 - IUPAC ambiguity code support
-- support for gzip and zstd compression
+- support for gzip and zstd compression, and for reading FASTQ data from standard input
+- optionally search both strands of each read with `--reverse-complement`
 - JSON support for pattern file input and `tune` and `summarise` command output, allowing named regex sets, named regex patterns, and named and unnamed variants
 - use **predicates** to filter on the header field (= record ID line) using a regex, minimum sequence length, and minimum average quality score (supports Phred+33 and Phred+64)
 - does not match false positives
 - output matched sequences to one of four formats
 - optionally output matched sequences to a **SQLite** database file, including GC content, tetranucleotide and canonical tetranucleotide frequencies, and regex pattern matches and their position(s) in each matched FASTQ sequence, allowing for further analysis
 - tune your pattern file and **enumerate named and unnamed variants** with the `tune` command (use the `summarise` command to process all FASTQ records)
-- **bucket matching sequences** to separate files named after each regexName with the `--bucket` flag, in any of the four output formats
+- **bucket matching sequences** to separate files named after each regexName with the `--bucket` flag, in any of the four output formats (existing files are not overwritten unless `--overwrite` is given)
 - supports inverted matching with the `inverted` command
 - plays nicely with your unix workflows
 - comprehensive help, examples and testing script
@@ -63,7 +65,7 @@ This README contains documentation for the latest version of `grepq`. If you are
 
 **2. Reads and writes regular or gzip or zstd-compressed FASTQ files**
 
-Use the `--best` option for best compression, or the `--fast` option for faster compression.
+When writing compressed output (`--write-gzip` or `--write-zstd`), use the `--best` option for best compression, or the `--fast` option for faster compression.
 
 | tool      | mean wall time (s) | S.D. wall time (s) | speedup (× ripgrep) |
 |-----------|--------------------|--------------------|---------------------|
@@ -89,6 +91,8 @@ Predicates are specified in a JSON pattern file. For an example, see `16S-iupac-
 
 `grepq` will only match regex patterns to the sequence of a FASTQ record, which is the most common use case. Unlike `ripgrep` and `grep`, which will match the regex patterns to the entire FASTQ record, which includes the record ID, sequence, separator, and quality fields. This can lead to false positives and slow down the filtering process. When multiple regex patterns are provided, a matched sequence is one where _any_ of the regex patterns in the pattern file match the sequence of the FASTQ record.
 
+By default, only the forward strand of each read is searched. To also find matches on the reverse strand, give the `--reverse-complement` option: the reverse complement of each pattern is then also searched for, and each pattern is counted once per record whichever strand it matched (variants found on the reverse strand are reported in the orientation of the pattern). This option supports patterns made of DNA bases, IUPAC codes and `[...]` character classes of bases.
+
 **5. Output matched sequences to one of four formats**
 
 - sequences only (default)
@@ -101,7 +105,7 @@ Other than when the `tune` or `summarise` command is run (see below), a FASTQ re
 
 **6. Optionally output matched sequences to a SQLite database file**
 
-Other than when the `inverted` command is given, output to a SQLite database is supported with the `writeSQL` option. The SQLite database will contain a table called `fastq_data` with the following fields: the fastq record (header, sequence and quality fields), length of the sequence (length), percent GC content (GC), percent GC content as an integer (GC_int), number of unique tetranucleotides in the sequence (nTN), number of unique canonical tetranucleotides in the sequence (nCTN), percent tetranucleotide frequency in the sequence (TNF), percent canonical tetranucleotide frequency in the sequence (CTNF), and a JSON array containing the matched regex patterns, the matches and their position(s) in the FASTQ sequence (variants). If the pattern file was given in JSON format and contained a non-null qualityEncoding field, then the average quality score for the sequence (average_quality) will also be written. The `--num-tetranucleotides` option can be used to limit the number of tetranucleotides written to the TNF and CTNF fields of the fastq_data SQLite table, these being the most or equal most frequent tetranucleotides and canonical tetranucleotides in the sequence of the matched FASTQ records. A summary of the invoked query (pattern and data files) is written to a second table called `query`.
+Other than when the `tune` or `inverted` command is given, output to a SQLite database is supported with the `--writeSQL` option. The SQLite database will contain a table called `fastq_data` with the following fields: the fastq record (header, sequence and quality fields), length of the sequence (length), percent GC content (GC), percent GC content as an integer (GC_int), number of unique tetranucleotides in the sequence (nTN), number of unique canonical tetranucleotides in the sequence (nCTN), percent tetranucleotide frequency in the sequence (TNF), percent canonical tetranucleotide frequency in the sequence (CTNF), and a JSON array containing the matched regex patterns, the matches and their position(s) in the FASTQ sequence (variants). If the pattern file was given in JSON format and contained a non-null qualityEncoding field, then the average quality score for the sequence (average_quality) will also be written. The `--num-tetranucleotides` option can be used to limit the number of tetranucleotides written to the TNF and CTNF fields of the fastq_data SQLite table, these being the most or equal most frequent tetranucleotides and canonical tetranucleotides in the sequence of the matched FASTQ records (ties are broken alphabetically). A summary of the invoked query (pattern and data files) is written to a second table called `query`.
 
 The structure of the `fastq_data` table facilitates database indexing and provides a rich dataset to further query. Since all elements of each matched FASTQ record are also written, a FASTQ file can be reconstructed from the SQLite database (see `examples/export_fastq.sql` for an example of how to do this; and scripts `examples/summarise.sql` and `examples/variants-as-json-array.sql` could also come in handy).
 
@@ -109,9 +113,9 @@ The structure of the `fastq_data` table facilitates database indexing and provid
 
 Use the `tune` or `summarise` command (`grepq tune -h` and `grepq summarise -h` for instructions) in a simple shell script to update the number and order of regex patterns in your pattern file according to their matched frequency, further targeting and speeding up the filtering process.
 
-Specifying the `-c` option to the `tune`or `summarise` command will output the matched substrings and their frequencies, ranked from highest to lowest.
+Specifying the `-c` option to the `tune` or `summarise` command will output the matched patterns and the number of FASTQ records matching each, ranked from highest to lowest. Without `-c`, only the matched patterns are output, most frequently matched first.
 
-When the patterns file is given in JSON format, then specifying the `-c`, `--names`, `--json-matches` and `--variants` options to the `tune` or `summarise` command will output the matched pattern variants and their corresponding counts in JSON format to a file called `matches.json`, allowing named regex sets, named regex patterns, and named and unnamed variants. See `examples/16S-iupac.json` for an example of a JSON pattern file and `examples/matches.json` for an example of the output of the `tune` or `summarise` command in JSON format.
+When the patterns file is given in JSON format, then specifying the `-c`, `--names` and `--json-matches` options (and optionally `--variants`, `--all` or `--include-ties`) to the `tune` or `summarise` command will output the matched pattern variants and their corresponding counts in JSON format to a file called `matches.json`, allowing named regex sets, named regex patterns, and named and unnamed variants. See `examples/16S-iupac.json` for an example of a JSON pattern file and `examples/matches.json` for an example of the output of the `tune` or `summarise` command in JSON format.
 
 ```bash
 # For each matched pattern in a search of no more than 20000 matches of a gzip-compressed FASTQ file, print the pattern and the number of matches to a JSON file called matches.json, and include the top three most frequent variants of each pattern, and their respective counts
@@ -132,21 +136,27 @@ Abridged output (see `examples/matches.json` for the full output):
                 "variants": [
                     {
                         "count": 1,
-                        "variant": "GAATTGGCGGGG",
-                        "variantName": "06a-v3"
+                        "variant": "GAATTGACGGGG",
+                        "variantName": "06a-v1"
                     },
                     {
                         "count": 1,
-                        "variant": "GAATTGACGGGG",
-                        "variantName": "06a-v1"
+                        "variant": "GAATTGGCGGGG",
+                        "variantName": "06a-v3"
                     }
                 ]
             },
             // matches for other regular expressions...
-    ],
-    "regexSetName": "conserved 16S rRNA regions"
-  }
+        ],
+        "regexSetName": "conserved 16S rRNA regions"
+    }
 }
+```
+
+Variants with equal counts are listed alphabetically, so when several variants tie at the cut-off given by `--variants`, the alphabetically first are kept. To keep every variant tied at the cut-off instead, add the `--include-ties` option; more variants than requested may then be listed. For example, if the third and fourth most frequent variants of a pattern have the same count, `--variants 3 --include-ties` lists four variants:
+
+```bash
+grepq --read-gzip 16S-no-iupac.json SRX26365298.fastq.gz summarise -c --names --json-matches --variants 3 --include-ties
 ```
 
 To output all variants of each pattern, use the `--all` argument, for example:
@@ -173,7 +183,7 @@ jq -r '
 ```
 
 >[!NOTE]
-When the count option (-c) is given with the `tune` or `summarise` command, `grepq` will count the number of FASTQ records containing a sequence that is matched, for each matching regex in the pattern file. If, however, there are multiple occurrences of a given regex _within a FASTQ record sequence field_, `grepq` will count this as one match. To ensure all records are processed, use the `summarise` command instead of the `tune` command. When the count option (-c) is not given as part of the `tune` or `summarise` command, `grepq` provides the total number of matching FASTQ records for the set of regex patterns in the pattern file. Further, note that counts produced through independently matching regex patterns to the sequence of a FASTQ record inherently underestimate the true number of those patterns in the biological sample, since a regex pattern may span two reads (i.e., be truncated at either the beginning or end of a read). To illustrate, a regex pattern representing a 12-mer motif has a 5.5% chance of being truncated for a read length of 400 nucleotides (11/400 + 11/400 = 22/400 = 0.055 or 5.5%), assuming a uniform distribution of motif positions and reads are sampled randomly with respect to motifs (this calculation would need to be adjusted to the extent that motifs are not uniformly distributed and reads are not randomly sampled with respect to motifs).
+When the count option (-c) is given with the `tune` or `summarise` command, `grepq` will count the number of FASTQ records containing a sequence that is matched, for each matching regex in the pattern file. If, however, there are multiple occurrences of a given regex _within a FASTQ record sequence field_, `grepq` will count this as one match. The `tune` command stops after the number of matches given by `-n`, or after examining that number of FASTQ records, whichever comes first; to ensure all records are processed, use the `summarise` command instead of the `tune` command. When the count option (-c) is not given as part of the `tune` or `summarise` command, `grepq` outputs only the matched regex patterns (without counts), most frequently matched first. Further, note that counts produced through independently matching regex patterns to the sequence of a FASTQ record inherently underestimate the true number of those patterns in the biological sample, since a regex pattern may span two reads (i.e., be truncated at either the beginning or end of a read). To illustrate, a regex pattern representing a 12-mer motif has a 5.5% chance of being truncated for a read length of 400 nucleotides (11/400 + 11/400 = 22/400 = 0.055 or 5.5%), assuming a uniform distribution of motif positions and reads are sampled randomly with respect to motifs (this calculation would need to be adjusted to the extent that motifs are not uniformly distributed and reads are not randomly sampled with respect to motifs).
 
 **8. Supports inverted matching with the `inverted` command**
 
@@ -181,14 +191,17 @@ Use the `inverted` command to output sequences that do not match any of the rege
 
 **9. Plays nicely with your unix workflows**
 
-For example, see `tune.sh` in the `examples` directory. This simple script will filter a FASTQ file using `grepq`, tune the pattern file on a user-specified number of total matches, and then filter the FASTQ file again using the tuned pattern file for a user-specified number of the most frequent regex pattern matches.
+`grepq` reads FASTQ data from standard input when `-` is given as the FASTQ file, for example `xz -dc reads.fastq.xz | grepq patterns.txt -`. For a longer example, see `tune.sh` in the `examples` directory. This simple script will filter a FASTQ file using `grepq`, tune the pattern file on a user-specified number of total matches, and then filter the FASTQ file again using the tuned pattern file for a user-specified number of the most frequent regex pattern matches.
 
 ## Usage
 
-Get instructions and examples using `grepq -h`, or `grepq tune -h`, `grepq summarise -h` and `grepq inverted -h` for more information on the `tune`, `summarise` and `inverted` commands, respectively. See the `examples` directory for examples of pattern files and FASTQ files, and the `cookbook.sh` and `cookbook.md` files for more examples. Finally, `help.md` contains a full dump of the help output, in markdown format.
+Get instructions and examples using `grepq -h`, or `grepq tune -h`, `grepq summarise -h` and `grepq inverted -h` for more information on the `tune`, `summarise` and `inverted` commands, respectively. See the `examples` directory for examples of pattern files and FASTQ files, and `cookbook.md` (also available as `examples/cookbook.sh`) for more examples. Finally, `help.md` contains a full dump of the help output, in markdown format.
 
 >[!NOTE]
-`grepq` can output to several formats, including those that are gzip or zstd compressed. `grepq`, however, will only accept a FASTQ file or a compressed (gzip or zstd) FASTQ file as the sequence data file. If you get an error message, check that the input data file is a FASTQ file or a gzip or zstd compressed FASTQ file, and that you have specified the correct file format (--read-gzip or --read-zstd for FASTQ files compressed by gzip and zstd, respectively), and file path. Pattern files must contain one regex pattern per line or be provided in JSON format, and patterns are case-sensitive. You can supply an empty pattern file to count the total number of records in the FASTQ file. The regex patterns for matching FASTQ sequences should only include the DNA sequence characters (A, C, G, T), or IUPAC ambiguity codes (N, R, Y, etc.). See `16S-no-iupac.txt`, `16S-iupac.json`, `16S-no-iupac.json`, and `16S-iupac-and-predicates.json` in the `examples` directory for examples of valid pattern files. Regex patterns to match the header field (= record ID line) must comply with the Rust regex library syntax (<https://docs.rs/regex/latest/regex/#syntax>). If you get an error message, be sure to escape any special characters in the regex pattern.
+`grepq` can output to several formats, including those that are gzip or zstd compressed. `grepq`, however, will only accept a FASTQ file or a compressed (gzip or zstd) FASTQ file as the sequence data file, given as a path, or as `-` to read standard input. If you get an error message, check that the input data file is a FASTQ file or a gzip or zstd compressed FASTQ file, and that you have specified the correct file format (--read-gzip or --read-zstd for FASTQ files compressed by gzip and zstd, respectively), and file path. Pattern files must contain one regex pattern per line or be provided in JSON format, and patterns are case-sensitive. You can supply an empty pattern file, with the `-c` option and the `inverted` command, to count the total number of records in the FASTQ file. Blank lines in a plain text pattern file are ignored, and an empty `regexString` in a JSON pattern file is an error, since an empty pattern would match every record. Leading and trailing whitespace is trimmed from patterns (with a warning). The regex patterns for matching FASTQ sequences should only include the DNA sequence characters (A, C, G, T), or IUPAC ambiguity codes (N, R, Y, etc.). In patterns that also contain regex syntax, uppercase IUPAC codes are expanded inside character classes, so `A[RY]T` is treated as `A[AGCT]T`. See `16S-no-iupac.txt`, `16S-iupac.json`, `16S-no-iupac.json`, and `16S-iupac-and-predicates.json` in the `examples` directory for examples of valid pattern files. Regex patterns to match the header field (= record ID line) must comply with the Rust regex library syntax (<https://docs.rs/regex/latest/regex/#syntax>). If you get an error message, be sure to escape any special characters in the regex pattern.
+
+>[!NOTE]
+`grepq` processes FASTQ records in parallel, using one thread per logical CPU by default (set the number of threads with `--threads`), so matched records are not guaranteed to be written in the same order as in the input FASTQ file (this applies to standard output, bucket files and the SQLite database); the set of matched records is always the same. To write matched records in input order, use `--threads 1`. The output of the `tune` and `summarise` commands is deterministic: patterns with equal counts are listed in the order they appear in the pattern file, and variants with equal counts are ordered (and, with `--variants`, selected) alphabetically, unless `--include-ties` is given. Likewise, tetranucleotides with equal frequencies in the TNF and CTNF fields of the SQLite database are ordered (and, with `--num-tetranucleotides`, selected) alphabetically.
 
 ### Preparing pattern files
 
@@ -203,6 +216,32 @@ yq eval '. | tojson' pattern-file.yaml > pattern-file.json
 ```bash
 ajv --strict=false -s grepq-schema.json -d pattern-file.json
 ```
+
+## Limitations
+
+**Input**
+
+- Input must be FASTQ with 4-line records (header, sequence, `+`, quality). Wrapped (multi-line) FASTQ, FASTA, SAM, BAM and CRAM are not supported.
+- Compressed input must be gzip (including BGZF) or zstd. Decompress other formats and pipe the result to `grepq`, for example `xz -dc reads.fastq.xz | grepq patterns.txt -`. The patterns file cannot be read from standard input.
+- Paired-end reads are not handled as pairs: each record is matched on its own, so in an interleaved file one mate may be output without the other, and filtering R1 and R2 files separately gives different sets of reads. To keep pairs together, filter one file (for example with `-I`) and then extract the mates by record ID with another tool.
+
+**Matching**
+
+- Matching is exact: mismatches, insertions and deletions are not tolerated, so write the variation you want to match into patterns using IUPAC codes or regex alternatives.
+- Only the forward strand of each read is searched, unless `--reverse-complement` is given, which supports only patterns made of DNA bases, IUPAC codes and `[...]` character classes of bases. Alternatively, list reverse complements as separate patterns (as the `...R` patterns in the 16S example pattern files do).
+- Matching is case-sensitive, so lowercase (soft-masked) bases in reads do not match. IUPAC codes are expanded in patterns but not in reads: an `N` in a read matches only `N`.
+- Regex look-around and backreferences are not supported, and a very large set of patterns may exceed the regex engine's size limit.
+- Quality scores must be Phred+33 or Phred+64 encoded.
+
+**Counting**
+
+- The `tune` and `summarise` commands count each pattern at most once per record, and record only the first match in each record as a variant. They read records sequentially, so `--threads` has no effect on them, and `tune` stops after `-n` matches or `-n` records.
+- In the SQLite database, only non-overlapping matches of each pattern are listed.
+
+**Output**
+
+- Bucket files and the SQLite database are written to the current directory, and the database name (`fastq_<timestamp>.db`) cannot be chosen.
+- Unless `--threads 1` is given, matched records are not necessarily written in the same order as in the FASTQ file.
 
 ## Requirements
 
@@ -239,7 +278,7 @@ First, install the dependencies described in the `Requirements` section, see abo
 
 ## Examples and tests
 
-Get instructions and examples using `grepq -h`, or `grepq tune -h`, `grepq summarise -h` and `grepq inverted -h` for more information on the `tune`, `summarise` and `inverted` commands, respectively. See the `examples` directory for examples of pattern files and FASTQ files, and the `cookbook.sh` and `cookbook.md` files for more examples.
+Get instructions and examples using `grepq -h`, or `grepq tune -h`, `grepq summarise -h` and `grepq inverted -h` for more information on the `tune`, `summarise` and `inverted` commands, respectively. See the `examples` directory for examples of pattern files and FASTQ files, and `cookbook.md` (also available as `examples/cookbook.sh`) for more examples.
 
 _File sizes of outfiles to verify `grepq` is working correctly, using the regex file `16S-no-iupac.txt` and the small fastq file `small.fastq`, both located in the `examples` directory:_
 
@@ -290,8 +329,6 @@ command was: ../target/release/grepq -c 16S-no-iupac.txt small.fastq <br>
 
 Further, you can run the `cookbook.sh` script in the `examples` directory to test the cookbook examples, and you can use `predate` (<https://crates.io/crates/predate>) if you prefer a Rust application to a shell script.
 
-```bash
-
 **SARS-CoV-2 example**
 
 Count of the top five most frequently matched patterns found in SRX26602697.fastq using the pattern file SARS-CoV-2.txt (this pattern file contains 64 sequences of length 60 from Table II of this [preprint](https://doi.org/10.1101/2021.04.14.439840)):
@@ -325,7 +362,20 @@ If you use `grepq` in your research, please cite as follows:
 
 Crosbie, N. D., (2025). grepq: A Rust application that quickly filters FASTQ files by matching sequences to a set of regular expressions. Journal of Open Source Software, 10(110), 8048, <https://doi.org/10.21105/joss.08048>
 
-@article{Crosbie2025, doi = {10.21105/joss.08048}, url = {<https://doi.org/10.21105/joss.08048}>, year = {2025}, publisher = {The Open Journal}, volume = {10}, number = {110}, pages = {8048}, author = {Nicholas D. Crosbie}, title = {grepq: A Rust application that quickly filters FASTQ files by matching sequences to a set of regular expressions}, journal = {Journal of Open Source Software} }}
+```bibtex
+@article{Crosbie2025,
+  doi = {10.21105/joss.08048},
+  url = {https://doi.org/10.21105/joss.08048},
+  year = {2025},
+  publisher = {The Open Journal},
+  volume = {10},
+  number = {110},
+  pages = {8048},
+  author = {Nicholas D. Crosbie},
+  title = {grepq: A Rust application that quickly filters FASTQ files by matching sequences to a set of regular expressions},
+  journal = {Journal of Open Source Software}
+}
+```
 
 ## Update changes
 

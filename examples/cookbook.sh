@@ -33,7 +33,7 @@ head -n 10 out.txt
 echo -e "${BLUE}\nSave the matching sequences in gzip compressed FASTQ format${NC}"
 echo -e "${BLUE}\nCommand: grepq -R --write-gzip 16S-no-iupac.txt small.fastq > out.fastq.gz \n${NC}"
 grepq -R --write-gzip 16S-no-iupac.txt small.fastq > out.fastq.gz
-gunzip -q out.fastq.gz
+gunzip -qf out.fastq.gz
 head -n 10 out.fastq
 
 echo -e "${BLUE}\nRead the FASTQ file in gzip compressed format and save only the matching sequences${NC}"
@@ -44,25 +44,25 @@ head -n 10 out.txt
 echo -e "${BLUE}\nRead and save the output in gzip compressed format, with fast compression${NC}"
 echo -e "${BLUE}\nCommand: grepq --read-gzip --write-gzip --fast 16S-no-iupac.txt small-copy.fastq.gz > out.fastq.gz \n${NC}"
 grepq --read-gzip --write-gzip --fast 16S-no-iupac.txt small-copy.fastq.gz > out.fastq.gz
-gunzip -q out.fastq.gz
+gunzip -qf out.fastq.gz
 head -n 10 out.fastq
 
 echo -e "${BLUE}\nRead and save the output in gzip compressed format, with best compression${NC}"
 echo -e "${BLUE}\nCommand: grepq --read-gzip --write-gzip --best 16S-no-iupac.txt small-copy.fastq.gz > out.fastq.gz \n${NC}"
 grepq --read-gzip --write-gzip --best 16S-no-iupac.txt small-copy.fastq.gz > out.fastq.gz
-gunzip -q out.fastq.gz
+gunzip -qf out.fastq.gz
 head -n 10 out.fastq
 
 echo -e "${BLUE}\nRead and save the output in zstd compressed format, with fast compression${NC}"
 echo -e "${BLUE}\nCommand: grepq --read-zstd --write-zstd --fast 16S-no-iupac.txt small-copy.fastq.zst > out.fastq.zst \n${NC}"
 grepq --read-zstd --write-zstd --fast 16S-no-iupac.txt small-copy.fastq.zst > out.fastq.zst
-zstd -d out.fastq.zst -o out.fastq
+zstd -qfd out.fastq.zst -o out.fastq
 head -n 10 out.fastq
 
 echo -e "${BLUE}\nRead and save the output in zstd compressed format, with best compression${NC}"
 echo -e "${BLUE}\nCommand: grepq --read-zstd --write-zstd --best 16S-no-iupac.txt small-copy.fastq.zst > out.fastq.zst \n${NC}"
 grepq --read-zstd --write-zstd --best 16S-no-iupac.txt small-copy.fastq.zst > out.fastq.zst
-zstd -d out.fastq.zst -o out.fastq
+zstd -qfd out.fastq.zst -o out.fastq
 head -n 10 out.fastq
 
 echo -e "${BLUE}\nCount the number of matching FASTQ records${NC}"
@@ -129,4 +129,5 @@ grepq -c empty.txt small.fastq inverted
 echo -e "${BLUE}\nFor a gzip-compressed FASTQ file, bucket matched sequences into separate files
 named after each regexName, with the output in FASTQ format${NC}"
 echo -e "${BLUE}\nCommand: grepq -R --bucket --read-gzip 16S-iupac.json SRX26365298.fastq.gz \n${NC}"
+rm -f Primer-contig-*.fastq # grepq does not overwrite existing bucket files (see --overwrite)
 grepq -R --bucket --read-gzip 16S-iupac.json SRX26365298.fastq.gz

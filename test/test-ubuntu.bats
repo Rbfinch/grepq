@@ -16,6 +16,28 @@ log_time() {
     fi
 }
 
+# examples/matches.json is a tracked example file, but several tests write a fresh
+# matches.json in the examples directory and check its size. Back up the tracked
+# copy before the tests run and restore it afterwards, so running the tests
+# leaves the repository unchanged.
+setup_file() {
+    local examples_dir
+    examples_dir="$(cd "$(dirname "${BATS_TEST_FILENAME}")/../examples" && pwd)"
+    if [ -f "${examples_dir}/matches.json" ]; then
+        cp "${examples_dir}/matches.json" "${BATS_FILE_TMPDIR}/matches.json.orig"
+    fi
+    # Start without a matches.json, so that a stale file cannot satisfy a test.
+    rm -f "${examples_dir}/matches.json"
+}
+
+teardown_file() {
+    local examples_dir
+    examples_dir="$(cd "$(dirname "${BATS_TEST_FILENAME}")/../examples" && pwd)"
+    if [ -f "${BATS_FILE_TMPDIR}/matches.json.orig" ]; then
+        cp "${BATS_FILE_TMPDIR}/matches.json.orig" "${examples_dir}/matches.json"
+    fi
+}
+
 setup() {
     # Get absolute paths
     REPO_ROOT="$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)"
@@ -40,7 +62,9 @@ setup() {
 }
 
 teardown() {
-    rm -f /tmp/test-*.txt matches.json
+    # Remove this test's output; the tracked examples/matches.json is restored
+    # by teardown_file.
+    rm -f /tmp/test-*.txt "${EXAMPLES_DIR}/matches.json"
     rm -f "${EXAMPLES_DIR}"/Primer-contig*.fastq
     # Remove the cleanup for the SQLite database to ensure availability for test-49
     # rm -f "${EXAMPLES_DIR}"/fastq_*.db

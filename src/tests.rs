@@ -52,27 +52,28 @@ mod test_module {
         // Additional comment: Testing correct conversion for both unambiguous and ambiguous nucleotide codes.
         // Test: Verify conversion of IUPAC nucleotide codes to regex strings.
         // Standard bases remain unchanged.
-        assert_eq!(initialise::convert_iupac_to_regex("ACTG"), "ACTG");
+        assert_eq!(initialise::convert_iupac_to_regex("ACTG").unwrap(), "ACTG");
         // Ambiguous codes are converted to their regex equivalents.
-        assert_eq!(initialise::convert_iupac_to_regex("N"), "[ACGT]"); // 'N' to [ACGT]
-        assert_eq!(initialise::convert_iupac_to_regex("Y"), "[CT]");
-        assert_eq!(initialise::convert_iupac_to_regex("R"), "[AG]");
-        assert_eq!(initialise::convert_iupac_to_regex("W"), "[AT]");
-        assert_eq!(initialise::convert_iupac_to_regex("S"), "[CG]");
-        assert_eq!(initialise::convert_iupac_to_regex("K"), "[GT]");
-        assert_eq!(initialise::convert_iupac_to_regex("M"), "[AC]");
-        assert_eq!(initialise::convert_iupac_to_regex("B"), "[CGT]");
-        assert_eq!(initialise::convert_iupac_to_regex("D"), "[AGT]");
-        assert_eq!(initialise::convert_iupac_to_regex("H"), "[ACT]");
-        assert_eq!(initialise::convert_iupac_to_regex("V"), "[ACG]");
+        assert_eq!(initialise::convert_iupac_to_regex("N").unwrap(), "[ACGT]"); // 'N' to [ACGT]
+        assert_eq!(initialise::convert_iupac_to_regex("Y").unwrap(), "[CT]");
+        assert_eq!(initialise::convert_iupac_to_regex("R").unwrap(), "[AG]");
+        assert_eq!(initialise::convert_iupac_to_regex("W").unwrap(), "[AT]");
+        assert_eq!(initialise::convert_iupac_to_regex("S").unwrap(), "[CG]");
+        assert_eq!(initialise::convert_iupac_to_regex("K").unwrap(), "[GT]");
+        assert_eq!(initialise::convert_iupac_to_regex("M").unwrap(), "[AC]");
+        assert_eq!(initialise::convert_iupac_to_regex("B").unwrap(), "[CGT]");
+        assert_eq!(initialise::convert_iupac_to_regex("D").unwrap(), "[AGT]");
+        assert_eq!(initialise::convert_iupac_to_regex("H").unwrap(), "[ACT]");
+        assert_eq!(initialise::convert_iupac_to_regex("V").unwrap(), "[ACG]");
     }
 
     #[test]
-    #[should_panic(expected = "Illegal character found in pattern")]
     fn test_illegal_iupac_conversion() {
-        // Additional comment: This test confirms that an illegal character triggers a panic.
-        // Test: Ensure that the conversion panics when an illegal character is encountered.
-        initialise::convert_iupac_to_regex("AXTG");
+        // Test: Ensure that the conversion returns an error (not a panic) naming the
+        // illegal character when one is encountered.
+        let err = initialise::convert_iupac_to_regex("AXTG").unwrap_err();
+        assert!(err.contains("Illegal character found in pattern"));
+        assert!(err.contains("'X'"));
     }
 
     #[test]
@@ -185,8 +186,8 @@ mod test_module {
         // Additional comment: Ensures that lowercase inputs are correctly transformed to uppercase.
         // Test: Ensure that input in lowercase is converted to uppercase
         // and that ambiguous bases convert correctly.
-        assert_eq!(initialise::convert_iupac_to_regex("actg"), "ACTG");
-        assert_eq!(initialise::convert_iupac_to_regex("n"), "[ACGT]");
+        assert_eq!(initialise::convert_iupac_to_regex("actg").unwrap(), "ACTG");
+        assert_eq!(initialise::convert_iupac_to_regex("n").unwrap(), "[ACGT]");
     }
 
     #[test]
@@ -230,7 +231,7 @@ mod test_module {
         // H -> [ACT]
         // V -> [ACG]
         let expected = "[ACGT][CT][AG][CG][AT][GT][AC][CGT][AGT][ACT][ACG]";
-        assert_eq!(initialise::convert_iupac_to_regex(pattern), expected);
+        assert_eq!(initialise::convert_iupac_to_regex(pattern).unwrap(), expected);
     }
 
     #[test]
@@ -545,5 +546,275 @@ mod test_module {
             can_result.len() <= reg_result.len(),
             "Canonical result should have fewer or equal entries"
         );
+    }
+    // Helper: write `contents` to a temporary file with the given suffix and
+    // return the parse result's error message.
+    fn parse_error(suffix: &str, contents: &str) -> String {
+        let temp_file = tempfile::Builder::new().suffix(suffix).tempfile().unwrap();
+        temp_file.as_file().write_all(contents.as_bytes()).unwrap();
+        let err = initialise::parse_patterns_file(temp_file.path().to_str().unwrap())
+            .expect_err("expected the patterns file to be rejected");
+        format!("{}", err)
+    }
+
+    #[test]
+    fn test_patterns_file_errors() {
+        // Illegal IUPAC character: names the line and character.
+        let msg = parse_error(".txt", "ACGT\nAXTG\n");
+        assert!(msg.contains("line 2") && msg.contains("'X'"), "{}", msg);
+
+        // Invalid regex: names the offending pattern.
+        let msg = parse_error(".txt", "ACGT\nAC(GT\n");
+        assert!(msg.contains("line 2") && msg.contains("AC(GT"), "{}", msg);
+
+        // Look-around is unsupported, with a hint saying so.
+        let msg = parse_error(".txt", "AC(?=GT)\n");
+        assert!(msg.contains("look-around"), "{}", msg);
+
+        // Malformed JSON reports the location.
+        let msg = parse_error(".json", "{\"regexSet\": ");
+        assert!(msg.contains("could not parse JSON") && msg.contains("line"), "{}", msg);
+
+        // Schema failure lists what is wrong.
+        let msg = parse_error(".json", r#"{"regexSet": {"regexSetName": "x", "regex": [{"regexName": "a"}]}}"#);
+        assert!(msg.contains("does not match the grepq schema") && msg.contains("regexString"), "{}", msg);
+
+        // Unsupported quality encoding.
+        let msg = parse_error(
+            ".json",
+            r#"{"regexSet": {"regexSetName": "x", "qualityEncoding": "Phred+99", "regex": [{"regexName": "a", "regexString": "ACGT"}]}}"#,
+        );
+        assert!(msg.contains("qualityEncoding") && msg.contains("Phred+99"), "{}", msg);
+
+        // Invalid header regex.
+        let msg = parse_error(
+            ".json",
+            r#"{"regexSet": {"regexSetName": "x", "headerRegex": "SRR(", "regex": [{"regexName": "a", "regexString": "ACGT"}]}}"#,
+        );
+        assert!(msg.contains("headerRegex"), "{}", msg);
+
+        // Invalid variant string.
+        let msg = parse_error(
+            ".json",
+            r#"{"regexSet": {"regexSetName": "x", "regex": [{"regexName": "a", "regexString": "ACGT", "variants": [{"variantName": "v", "variantString": "ACGU"}]}]}}"#,
+        );
+        assert!(msg.contains("invalid variant") && msg.contains("ACGU"), "{}", msg);
+
+        // Negative minimum sequence length.
+        let msg = parse_error(
+            ".json",
+            r#"{"regexSet": {"regexSetName": "x", "minimumSequenceLength": -5, "regex": [{"regexName": "a", "regexString": "ACGT"}]}}"#,
+        );
+        assert!(msg.contains("minimumSequenceLength"), "{}", msg);
+    }
+
+    #[test]
+    fn test_blank_lines_and_empty_patterns() {
+        // Blank and whitespace-only lines in a text patterns file are skipped,
+        // since an empty regex would match every record.
+        let temp_file = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
+        temp_file.as_file().write_all(b"ACGT\n\n  \nGGCC\n").unwrap();
+        let result = initialise::parse_patterns_file(temp_file.path().to_str().unwrap()).unwrap();
+        assert_eq!(result.0.patterns(), &["ACGT".to_string(), "GGCC".to_string()]);
+        assert!(!result.0.is_match(b"TTTT"));
+
+        // Leading and trailing whitespace is trimmed from text and JSON patterns.
+        let temp_file = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
+        temp_file.as_file().write_all(b"ACGT  \n\tGGCC\n").unwrap();
+        let result = initialise::parse_patterns_file(temp_file.path().to_str().unwrap()).unwrap();
+        assert_eq!(result.0.patterns(), &["ACGT".to_string(), "GGCC".to_string()]);
+        let temp_file = tempfile::Builder::new().suffix(".json").tempfile().unwrap();
+        temp_file
+            .as_file()
+            .write_all(br#"{"regexSet": {"regexSetName": "x", "regex": [{"regexName": "a", "regexString": " ACGT "}]}}"#)
+            .unwrap();
+        let result = initialise::parse_patterns_file(temp_file.path().to_str().unwrap()).unwrap();
+        assert_eq!(result.0.patterns(), &["ACGT".to_string()]);
+
+        // An empty regexString in a JSON patterns file is an error.
+        let msg = parse_error(
+            ".json",
+            r#"{"regexSet": {"regexSetName": "x", "regex": [{"regexName": "a", "regexString": ""}]}}"#,
+        );
+        assert!(msg.contains("empty regexString"), "{}", msg);
+    }
+
+    #[test]
+    fn test_tetranucleotide_ties_are_deterministic() {
+        // ACGTACGT contains ACGT twice (40%) and CGTA, GTAC, TACG once each (20%).
+        // Ties are ordered alphabetically, so truncation keeps a predictable subset.
+        let tetras = |json: &str| -> Vec<String> {
+            serde_json::from_str::<Vec<Value>>(json)
+                .unwrap()
+                .iter()
+                .map(|v| v["tetra"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let (all, _) = quality::tetranucleotide_frequencies(b"ACGTACGT", None);
+        assert_eq!(tetras(&all), ["ACGT", "CGTA", "GTAC", "TACG"]);
+        let (top2, _) = quality::tetranucleotide_frequencies(b"ACGTACGT", Some(2));
+        assert_eq!(tetras(&top2), ["ACGT", "CGTA"]);
+        for _ in 0..20 {
+            assert_eq!(quality::tetranucleotide_frequencies(b"ACGTACGT", Some(2)).0, top2);
+        }
+    }
+
+    #[test]
+    fn test_truncate_with_ties() {
+        use crate::output::truncate_with_ties;
+        let counts = vec![5, 3, 3, 3, 1];
+        let run = |n: usize, ties: bool| {
+            let mut v = counts.clone();
+            truncate_with_ties(&mut v, n, ties, |c| *c);
+            v
+        };
+        assert_eq!(run(2, false), [5, 3]);
+        assert_eq!(run(2, true), [5, 3, 3, 3]); // the 3s tied at the cut-off are kept
+        assert_eq!(run(1, true), [5]); // no tie at the cut-off
+        assert_eq!(run(4, true), [5, 3, 3, 3]);
+        assert_eq!(run(0, true), Vec::<usize>::new());
+        assert_eq!(run(10, true), counts); // n beyond the list keeps everything
+    }
+
+    #[test]
+    fn test_reverse_complement_pattern() {
+        use initialise::{reverse_complement_pattern, reverse_complement_seq};
+        assert_eq!(reverse_complement_pattern("GGGCCCAA").unwrap(), "TTGGGCCC");
+        assert_eq!(reverse_complement_pattern("ACGT").unwrap(), "ACGT"); // palindrome
+        assert_eq!(reverse_complement_pattern("AC[AG]T").unwrap(), "A[TC]GT");
+        assert_eq!(reverse_complement_pattern("C[ACG]GC[ACGT]GC[CT]GCGG").unwrap(), "CCGC[GA]GC[TGCA]GC[TGC]G");
+        assert_eq!(reverse_complement_pattern("RYKMSWBDHVN").unwrap(), "NBDHVWSKMRY");
+        assert!(reverse_complement_pattern("GG(CC)+").unwrap_err().contains("'('"));
+        assert_eq!(reverse_complement_pattern("A[^C]").unwrap(), "[^G]T");
+        assert!(reverse_complement_pattern("A[C-G]").is_err());
+        assert!(reverse_complement_pattern("A[CG").is_err());
+        assert_eq!(reverse_complement_seq(b"TTGGGCCN"), b"NGGCCCAA");
+    }
+
+    #[test]
+    fn test_iupac_codes_in_character_classes() {
+        use initialise::convert_iupac_to_regex as convert;
+        // Uppercase IUPAC codes inside simple classes are expanded.
+        assert_eq!(convert("A[RY]T").unwrap(), "A[AGCT]T");
+        assert_eq!(convert("[^R]AAT").unwrap(), "[^AG]AAT");
+        assert_eq!(convert("AC[GN]T").unwrap(), "AC[GACT]T");
+        assert_eq!(convert("[[RY]C]").unwrap(), "[[AGCT]C]");
+        assert_eq!(convert("A[XR]").unwrap(), "A[XAG]");
+        // Classes of plain bases (as in 16S-no-iupac.txt) are unchanged.
+        assert_eq!(convert("C[ACG]GC[ACGT]GC[CT]GCGG").unwrap(), "C[ACG]GC[ACGT]GC[CT]GCGG");
+        // Lowercase letters, ranges, escapes and other syntax are left as they are.
+        assert_eq!(convert("A[ry]T").unwrap(), "A[ry]T");
+        assert_eq!(convert("A[A-T]R").unwrap(), "A[A-T]R");
+        assert_eq!(convert("A\\[R]T").unwrap(), "A\\[R]T");
+        assert_eq!(convert("A(R|Y)T").unwrap(), "A(R|Y)T");
+        // Negated classes can be reverse-complemented.
+        assert_eq!(initialise::reverse_complement_pattern("[^AG]C").unwrap(), "G[^TC]");
+    }
+
+    #[test]
+    fn test_reverse_complement_iupac_and_standard_patterns() {
+        // For patterns in IUPAC form (expanded by convert_iupac_to_regex, including
+        // lowercase) and in standard form ([...] classes), the reverse-complement
+        // pattern must match a sequence exactly when the forward pattern matches the
+        // reverse complement of that sequence.
+        use initialise::{convert_iupac_to_regex, reverse_complement_pattern, reverse_complement_seq};
+        use regex::bytes::Regex;
+        let mut state: u64 = 0x2545F4914F6CDD1D;
+        let mut next = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let iupac = b"ACGTRYSWKMBDHVNacgtryswkmbdhvn";
+        let bases = b"ACGT";
+        for round in 0..600 {
+            // Cycle through IUPAC patterns, standard patterns with classes of bases,
+            // and regex patterns with IUPAC codes inside (possibly negated) classes.
+            let upper = b"ACGTRYSWKMBDHVN";
+            let pattern: String = if round % 3 == 0 {
+                (0..1 + next(6)).map(|_| iupac[next(iupac.len())] as char).collect()
+            } else if round % 3 == 2 {
+                (0..1 + next(6))
+                    .map(|_| {
+                        if next(2) == 0 {
+                            let negate = if next(4) == 0 { "^" } else { "" };
+                            let class: String = (0..1 + next(3)).map(|_| upper[next(upper.len())] as char).collect();
+                            format!("[{}{}]", negate, class)
+                        } else {
+                            (bases[next(4)] as char).to_string()
+                        }
+                    })
+                    .collect::<String>()
+                    + "[ACGT]" // ensure the regex (class) path is used
+            } else {
+                (0..1 + next(6))
+                    .map(|_| {
+                        if next(3) == 0 {
+                            let class: String = (0..1 + next(3)).map(|_| bases[next(4)] as char).collect();
+                            format!("[{}]", class)
+                        } else {
+                            (bases[next(4)] as char).to_string()
+                        }
+                    })
+                    .collect()
+            };
+            let forward = convert_iupac_to_regex(&pattern).unwrap();
+            let reverse = reverse_complement_pattern(&forward).unwrap();
+            let (fwd_re, rev_re) = (Regex::new(&forward).unwrap(), Regex::new(&reverse).unwrap());
+            for _ in 0..50 {
+                let seq: Vec<u8> = (0..4 + next(12)).map(|_| bases[next(4)]).collect();
+                assert_eq!(
+                    rev_re.is_match(&seq),
+                    fwd_re.is_match(&reverse_complement_seq(&seq)),
+                    "pattern {} (regex {}, reverse complement {}) on {}",
+                    pattern,
+                    forward,
+                    reverse,
+                    String::from_utf8_lossy(&seq)
+                );
+            }
+        }
+        // The IUPAC and standard forms of the same primer give equivalent reverse complements.
+        let iupac_rc = reverse_complement_pattern(&convert_iupac_to_regex("RAATWGRCGGGG").unwrap()).unwrap();
+        let standard_rc = reverse_complement_pattern("[AG]AAT[AT]G[AG]CGGGG").unwrap();
+        assert_eq!(iupac_rc, standard_rc);
+        assert_eq!(iupac_rc, "CCCCG[TC]C[TA]ATT[TC]"); // = CCCCGYCWATTY expanded
+    }
+
+    #[test]
+    fn test_search_patterns_reverse_complement() {
+        let set = regex::bytes::RegexSet::new(["GGGCCCAA", "ACGT"]).unwrap();
+        let forward_only = initialise::SearchPatterns::new(&set, false, "p.txt").unwrap();
+        assert!(forward_only.matched_patterns(b"TTGGGCCC").is_empty());
+        let both = initialise::SearchPatterns::new(&set, true, "p.txt").unwrap();
+        // The palindrome ACGT is not added twice.
+        assert_eq!(both.set.len(), 3);
+        assert_eq!(both.matched_patterns(b"TTGGGCCC"), [0]);
+        assert_eq!(both.matched_patterns(b"GGGCCCAATTGGGCCCACGT"), [0, 1]);
+        // A reverse-strand match is reported in the orientation of the pattern.
+        let (start, end, variant, strand) = both.first_match(0, b"AATTGGGCCC").unwrap();
+        assert_eq!((start, end, variant.as_slice(), strand), (2, 10, &b"GGGCCCAA"[..], '-'));
+    }
+
+    #[test]
+    fn test_missing_patterns_file_hint() {
+        // A bare sequence given in place of a patterns file gets a specific hint.
+        let err = initialise::parse_patterns_file("AAAAAAA").unwrap_err();
+        assert!(err.message.contains("not found"));
+        assert!(err.hint.unwrap().contains("echo 'AAAAAAA' > patterns.txt"));
+
+        // An ordinary missing path gets the usage line instead.
+        let err = initialise::parse_patterns_file("no/such/patterns.txt").unwrap_err();
+        assert!(err.hint.unwrap().contains("usage"));
+    }
+
+    #[test]
+    fn test_sniff_compression() {
+        use initialise::{sniff_compression, InputCompression};
+        assert_eq!(sniff_compression(&[0x1f, 0x8b, 0x08, 0x00]), InputCompression::Gzip);
+        assert_eq!(sniff_compression(&[0x28, 0xb5, 0x2f, 0xfd]), InputCompression::Zstd);
+        assert_eq!(sniff_compression(b"@SRR"), InputCompression::None);
+        assert_eq!(sniff_compression(b""), InputCompression::None);
     }
 }

@@ -142,4 +142,4 @@ Linux*)
 esac
 
 # Run the tests
-exec bats "$BATS_FILE" "${REMAINING_ARGS[@]}"
+exec bats "$BATS_FILE" "${SCRIPT_DIR}/errors.bats" "${REMAINING_ARGS[@]}"
